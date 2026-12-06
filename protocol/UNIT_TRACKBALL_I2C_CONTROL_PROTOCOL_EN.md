@@ -1,4 +1,4 @@
-# Unit TrackBall I²C Control Protocol (Firmware `0x01`)
+# Unit TrackBall I²C Control Protocol (Firmware `0xF2`)
 
 ## 1. Basic Information
 
@@ -11,7 +11,7 @@
 | Register address width | `8 bit` |
 | Register data width | `8 bit`; multi-byte data is made up of consecutive registers |
 | Multi-byte endianness | Little-endian (low byte at the lower address) |
-| Firmware version | `0x01` |
+| Firmware version | `0xF2` |
 | Invalid read return value | `0xFF` |
 
 ### 1.1 Bus Mode and Rate
@@ -81,10 +81,16 @@ This section lists every accessible address of the current firmware.
 | `0x30 ~ 0x35` | `Key Timing` | `6` | `R/W` | `14 00 2C 01 E8 03` | No | Key debounce, double-click and long-press timing | `4.6` |
 | `0x40` | `Sensor Reinitialize` | `1` | `W` | N/A | No | Request re-initialization of the MOT6010 | `4.14` |
 | `0x41` | `Clear Data` | `1` | `W` | N/A | No | Explicitly clear accumulated motion or motion data | `4.17` |
-| `0x50 ~ 0x51` | `Axis Config & Error Count` | `2` | `R/W` | `00 00` | No | Axis configuration and sensor I²C error count, contiguous read/write | `4.15`/`4.16` |
+| `0x50 ~ 0x51` | `Axis Config & Error Count` | `2` | `R/W` | `04 00` | No | Axis configuration and sensor I²C error count, contiguous read/write | `4.15`/`4.16` |
+| `0x52` | `Overflow Count` | `1` | `R` | `0x00` | No | Number of overflow entries waiting to be read, `0 ~ 16` | `4.18` |
+| `0x53` | `Overflow FIFO` | `1 / 4N` | `R/W` | N/A | No | Write the requested group count, then read `4N` bytes of overflow data | `4.18` |
+| `0x54` | `Sensor IQA` | `1` | `R` | `0x00` | No | Image quality, refreshed every 100 ms | `4.18` |
+| `0x55` | `Sensor Shutter` | `1` | `R` | `0x00` | No | Automatic exposure shutter index, refreshed every 100 ms | `4.18` |
+| `0x56` | `Resolution` | `1` | `R/W` | `0x20` | No | Resolution, applied to X and Y together | `4.18` |
+| `0x57` | `Resolution Status` | `1` | `R` | `0x00` | No | Result of the most recent resolution write | `4.18` |
 | `0xE0 ~ 0xEB` | `MCU UID` | `12` | `R` | Fixed by chip | Yes (fixed in chip) | 96-bit MCU unique ID | `4.7` |
 | `0xFD` | `IAP Upgrade` | `1` | `W` | N/A | No | Trigger a system reset to enter the companion IAP flow | `4.8` |
-| `0xFE` | `Firmware Version` | `1` | `R` | `0x01` | Yes (fixed in firmware) | Firmware version number | `4.9` |
+| `0xFE` | `Firmware Version` | `1` | `R` | `0xF2` | Yes (fixed in firmware) | Firmware version number | `4.9` |
 | `0xFF` | `I2C Address` | `1` | `R/W` | `0x3F` | Yes | I²C address of the current application firmware | `4.10` |
 
 ---
@@ -109,7 +115,7 @@ This section lists every accessible address of the current firmware.
 | `0x21 ~ 0x2F` | `Reserved` | Must not be accessed | Defined in a future protocol version | Not implemented in the current firmware |
 | `0x36 ~ 0x3F` | `Reserved` | Must not be accessed | Defined in a future protocol version | Not implemented in the current firmware |
 | `0x42 ~ 0x4F` | `Reserved` | Must not be accessed | Defined in a future protocol version | Not implemented in the current firmware |
-| `0x52 ~ 0xDF` | `Reserved` | Must not be accessed | Defined in a future protocol version | Not implemented in the current firmware |
+| `0x58 ~ 0xDF` | `Reserved` | Must not be accessed | Defined in a future protocol version | Not implemented in the current firmware |
 | `0xEC ~ 0xFC` | `Reserved` | Must not be accessed | Defined in a future protocol version | Not implemented in the current firmware |
 
 Reads from reserved addresses return `0xFF`; writes to reserved addresses do not change the device state. Generic register macros that exist in the firmware source but are not connected to the protocol callback are also reserved definitions and do not mean that the corresponding function is available.
@@ -144,7 +150,7 @@ int16_t dy = (int16_t)((uint16_t)data[2] |
                        ((uint16_t)data[3] << 8));
 ```
 
-The sensor always operates in Active mode with 12-bit motion resolution, and the firmware stores the sign-extended result as `int16_t`. By default the user coordinate system has neither X nor Y inverted and does not swap the axes; the firmware automatically maps the user configuration onto the sensor's internal direction configuration.
+The sensor always operates in Active mode with 12-bit motion resolution, and the firmware stores the sign-extended result as `int16_t`. By default the user coordinate system swaps X/Y and inverts neither axis; the firmware automatically maps the user configuration onto the sensor's internal direction configuration.
 
 #### Notes
 
@@ -282,7 +288,7 @@ The 12 bytes are arranged in the order of the STM32 UID's three 32-bit registers
 
 | Address/Offset | Value/Range | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `0xFE` | `0x00 ~ 0xFF` | `0x01` | The current version returns `0x01`; interpreted as the raw hexadecimal version value |
+| `0xFE` | `0x00 ~ 0xFF` | `0xF2` | The current version returns `0xF2`; interpreted as the raw hexadecimal version value |
 
 ### 4.10 I2C Address
 
@@ -355,7 +361,7 @@ The command is executed asynchronously by the main loop; it does not block the i
 | `bit2` | `XY_SWAP` | X/Y not swapped | X/Y swapped |
 | `bit3 ~ bit7` | `Reserved` | Must be `0` | Write ignored |
 
-The default value `0x00` means the user-level X/Y are neither inverted nor swapped. The firmware automatically maps the user coordinates to the sensor's internal coordinates and always keeps 12-bit mode. The configuration is applied in the main loop; writes with invalid reserved bits are ignored. If configuration fails but rollback succeeds, the currently effective values stay unchanged; if the configuration state cannot be recovered, the initialization status becomes failed, sampling stops and motion data is cleared, waiting for re-initialization via `0x40`. After the configuration value changes and takes effect successfully, the firmware clears the most recent `DX/DY`, `Data Ready` and X/Y accumulated values to avoid mixing coordinate data from before and after the switch. Writing the current effective configuration again does not clear data.
+The default value `0x04` means the user-level X/Y axes are swapped and neither is inverted. The firmware automatically maps the user coordinates to the sensor's internal coordinates and always keeps 12-bit mode. The configuration is applied in the main loop; writes with invalid reserved bits are ignored. If configuration fails but rollback succeeds, the currently effective values stay unchanged; if the configuration state cannot be recovered, the initialization status becomes failed, sampling stops and motion data is cleared, waiting for re-initialization via `0x40`. After the configuration value changes and takes effect successfully, the firmware clears the most recent `DX/DY`, `Data Ready` and X/Y accumulated values to avoid mixing coordinate data from before and after the switch. Writing the current effective configuration again does not clear data.
 
 `0x50` and `0x51` (error count) form a contiguous read/write group: reading 2 bytes starting at `0x50` returns the axis configuration and the error count in order; when 2 bytes are written consecutively starting at `0x50`, the two registers are validated and processed separately, so the axis configuration can be set and the error count cleared at the same time. Only writing `0x00` to `0x51` clears the count; any other value only ignores this write to `0x51` and does not affect processing of `0x50`.
 
@@ -398,10 +404,66 @@ The counter holds at `0xFF` and does not wrap around. It counts failed I²C read
 
 ---
 
+### 4.18 Diagnostics and Resolution Registers (0x52 ~ 0x57)
+
+| Address | Name | Permission | Default | Description |
+| :--- | :--- | :--: | :--- | :--- |
+| `0x52` | `Overflow Count` | `R` | `0x00` | Number of overflow entries waiting to be read, range `0 ~ 16` |
+| `0x53` | `Overflow FIFO` | `R/W` | N/A | Write the requested group count, then read `4N` bytes in oldest-first order |
+| `0x54` | `Sensor IQA` | `R` | `0x00` | Image quality index, refreshed every `100 ms`; lower values are easier to track |
+| `0x55` | `Sensor Shutter` | `R` | `0x00` | Automatic exposure shutter index (`[6:2]`), refreshed every `100 ms` |
+| `0x56` | `Resolution` | `R/W` | `0x20` | Resolution, valid `0x01 ~ 0x3F`; X and Y take effect together |
+| `0x57` | `Resolution Status` | `R` | `0x00` | Result of the most recent resolution write, see `4.18.3` |
+
+#### 4.18.1 Overflow Queue
+
+The firmware keeps a ring queue with depth `16`. Each time a motion overflow is detected (the sensor `Mot_Status` `DXOVF` or `DYOVF` flag is set), the `DX/DY` pair of that sample is queued and `0x52` is incremented. When the queue is full, the newest sample overwrites the oldest entry and `0x52` stays at `16`; the firmware does not count overwritten entries. Each entry is `4 bytes`, both fields little-endian `int16`:
+
+| Offset | Content |
+| :--- | :--- |
+| `+0 ~ +1` | `DX` |
+| `+2 ~ +3` | `DY` |
+
+#### 4.18.2 Read Sequence
+
+```text
+1. Read 0x52                -> N = queued entries
+2. Write 0x53 = N           -> request N entries (truncated to the queued count when N is larger)
+3. Read 4*N bytes from 0x53 -> oldest first; the entries are dequeued once the read completes
+```
+
+#### Notes
+
+1. A value written to `0x53` that is larger than the queued count is **truncated** to the queued count; values larger than `16` are truncated as well.
+2. Writing `0x53 = 0x00` is a **flush command**: it drops every queued entry and resets `0x52` to zero.
+3. Without a valid request (no `0x53` write, or the request was truncated to `0`), reading `0x53` **returns 1 byte `0x00`**.
+4. Dequeue follows the **number of bytes the master actually read**: every full `4 bytes` removes one entry, and a trailing group of fewer than `4 bytes` stays queued so that it can be read again without data loss. The master should read a multiple of `4` bytes; if the read length is not a multiple of `4`, the extra `1 ~ 3 bytes` belong to the head of the next entry and should be discarded.
+5. New overflow samples produced during a read are appended at the tail and do not affect the head data returned by the current read.
+6. Re-initializing the sensor (`0x40`) flushes the queue.
+7. Overflow samples are not dropped: `0x00 ~ 0x03` and the accumulated motion still update with the 12-bit saturated values reported by the sensor, and the axis that did not overflow keeps its exact value.
+
+#### 4.18.3 Resolution Write Result
+
+`0x57` values:
+
+| Value | Name | Meaning |
+| :--- | :--- | :--- |
+| `0x00` | `Idle` | No `0x56` write since power-up or re-initialization |
+| `0x01` | `OK` | The write succeeded and took effect; also returned when the written value equals the current value |
+| `0x02` | `Rollback` | The sensor rejected the write and the previous value was restored; the current resolution is unchanged |
+| `0x03` | `Unknown` | Rollback also failed and the resolution state cannot be confirmed; the initialization status becomes failed as well and `0x40` is required |
+| `0x04` | `Over Range` | The written value is outside `0x01 ~ 0x3F` (including `0x00`); the request is rejected without accessing the sensor |
+| `0x05` | `Not Ready` | The sensor has not been initialized successfully; the resolution cannot be configured |
+
+Write sequence: unlock write protection with `0x09 = 0xA5` → write `0x0E` (X) and `0x0D` (Y) → read back and verify → roll back to the previous values on mismatch → restore write protection with `0x09 = 0x00`. After the new value takes effect the firmware clears the most recent `DX/DY`, `Data Ready` and the accumulated motion.
+
+---
+
 ## 5. Version History
 
 | Version | Date | Description |
 | :--- | :--- | :--- |
+| `0xF2` | `2026-12-04` | Added `0x52 ~ 0x57`: depth-16 overflow queue, IQA/Shutter diagnostics, resolution read/write and write result; axis configuration default changed to `0x04` (XY swap); overflow samples are now kept with 12-bit saturated values and queued |
 | `0x01` | `2026-11-11` | Release version |
 
 ---

@@ -73,6 +73,75 @@ Exit:
 }
 
 /* 强制清除MOT的中断信号 */
+int mixo_ots_get_iqa(uint8_t* iqa)
+{
+    if (iqa == NULL) {
+        return -1;
+    }
+    return mixo_ots_reg_read(MIXO_OTS_REG_IQA, iqa);
+}
+
+int mixo_ots_get_shutter(uint8_t* shutter)
+{
+    if (shutter == NULL) {
+        return -1;
+    }
+    return mixo_ots_reg_read(MIXO_OTS_REG_SHUTTER, shutter);
+}
+
+/* Applies one 6-bit resolution step to both axes, with read-back verification
+ * and rollback on a mismatch. */
+int mixo_ots_set_resolution(uint8_t res)
+{
+    uint8_t old_x    = 0U;
+    uint8_t old_y    = 0U;
+    uint8_t readback = 0U;
+    int ret;
+
+    if ((res == 0U) || (res > 0x3FU)) {
+        return MIXO_OTS_CONFIG_FAILED;
+    }
+    if ((mixo_ots_reg_read(MIXO_OTS_REG_RES_X, &old_x) != 0) || (mixo_ots_reg_read(MIXO_OTS_REG_RES_Y, &old_y) != 0)) {
+        return MIXO_OTS_CONFIG_FAILED;
+    }
+
+    ret = mixo_ots_reg_write(MIXO_OTS_REG_WRITE_PROTECT, MIXO_OTS_WRITE_PROTECT_OFF);
+    if (ret == 0) {
+        ret = mixo_ots_reg_write(MIXO_OTS_REG_RES_X, res);
+    }
+    if (ret == 0) {
+        ret = mixo_ots_reg_write(MIXO_OTS_REG_RES_Y, res);
+    }
+    if (ret == 0) {
+        ret = mixo_ots_reg_read(MIXO_OTS_REG_RES_X, &readback);
+        if ((ret == 0) && (readback != res)) {
+            ret = MIXO_OTS_CONFIG_FAILED;
+        }
+    }
+    if (ret == 0) {
+        ret = mixo_ots_reg_read(MIXO_OTS_REG_RES_Y, &readback);
+        if ((ret == 0) && (readback != res)) {
+            ret = MIXO_OTS_CONFIG_FAILED;
+        }
+    }
+    if (ret == 0) {
+        if (mixo_ots_reg_write(MIXO_OTS_REG_WRITE_PROTECT, MIXO_OTS_WRITE_PROTECT_ON) == 0) {
+            return MIXO_OTS_CONFIG_OK;
+        }
+        ret = MIXO_OTS_CONFIG_STATE_UNKNOWN;
+    }
+
+    if ((mixo_ots_reg_write(MIXO_OTS_REG_WRITE_PROTECT, MIXO_OTS_WRITE_PROTECT_OFF) != 0) ||
+        (mixo_ots_reg_write(MIXO_OTS_REG_RES_X, old_x) != 0) || (mixo_ots_reg_write(MIXO_OTS_REG_RES_Y, old_y) != 0) ||
+        (mixo_ots_reg_read(MIXO_OTS_REG_RES_X, &readback) != 0) || (readback != old_x) ||
+        (mixo_ots_reg_read(MIXO_OTS_REG_RES_Y, &readback) != 0) || (readback != old_y) ||
+        (mixo_ots_reg_write(MIXO_OTS_REG_WRITE_PROTECT, MIXO_OTS_WRITE_PROTECT_ON) != 0)) {
+        return MIXO_OTS_CONFIG_STATE_UNKNOWN;
+    }
+
+    return MIXO_OTS_CONFIG_FAILED;
+}
+
 int mixo_ots_forced_clear_int(void)
 {
     uint8_t tmp = 0x00;

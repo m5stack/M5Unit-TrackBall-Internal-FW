@@ -24,6 +24,10 @@ static volatile uint8_t key_event_read_pending;
 static volatile uint8_t key_event_read_value;
 static volatile uint8_t key_event_read_offset;
 static volatile uint8_t key_event_read_generation;
+static volatile uint8_t overflow_request_count;
+/* Non-zero while a 0x53 read is in flight; the entries are dequeued from the
+ * number of bytes the master actually read. */
+static volatile uint8_t overflow_read_groups;
 
 volatile uint8_t i2c_addr_reg = USER_I2C_DEFAULT_ADDR;  // Example register address for demonstration
 
@@ -189,6 +193,9 @@ void Slave_Complete_Callback(uint8_t *rx_data, uint16_t len)
 
     ready_read_pending     = 0U;
     key_event_read_pending = 0U;
+    /* The 0x53 request survives until the matching read; only the
+     * send-in-progress marker is cleared here. */
+    overflow_read_groups = 0U;
     i2c2_set_send_data(&invalid_data, 1U);
 
     if (len == 1U) {
@@ -246,6 +253,32 @@ void Slave_Complete_Callback(uint8_t *rx_data, uint16_t len)
             tx_buf[0]      = mixo_ots_get_axis_config();
             tx_buf[1]      = mixo_ots_app_get_i2c_error_count();
             i2c2_set_send_data(&tx_buf[offset], (uint16_t)(REG_I2C_ERROR_COUNT - reg + 1U));
+        } else if (reg == REG_OVERFLOW_COUNT) {
+            tx_buf[0] = mixo_ots_overflow_count();
+            i2c2_set_send_data(&tx_buf[0], 1U);
+        } else if (reg == REG_OVERFLOW_FIFO) {
+            /* Returns the groups requested by the preceding 0x53 write; the
+             * entries are removed only once they have actually been sent. */
+            uint8_t groups = mixo_ots_overflow_peek(overflow_request_count, tx_buf);
+
+            overflow_request_count = 0U;
+            if (groups == 0U) {
+                tx_buf[0] = 0x00U;
+                i2c2_set_send_data(&tx_buf[0], 1U);
+            } else {
+                overflow_read_groups = groups;
+                i2c2_set_send_data(&tx_buf[0], (uint16_t)(groups * MIXO_OTS_OVERFLOW_ENTRY_SIZE));
+            }
+        } else if ((reg >= REG_SENSOR_DIAG_START) && (reg <= REG_SENSOR_DIAG_END)) {
+            uint8_t offset = (uint8_t)(reg - REG_SENSOR_DIAG_START);
+
+            tx_buf[0] = mixo_ots_data.iqa;
+            tx_buf[1] = mixo_ots_data.shutter;
+            tx_buf[2] = mixo_ots_data.res_x;
+            i2c2_set_send_data(&tx_buf[offset], (uint16_t)(REG_SENSOR_DIAG_END - reg + 1U));
+        } else if (reg == REG_RES_STATUS) {
+            tx_buf[0] = mixo_ots_data.res_status;
+            i2c2_set_send_data(&tx_buf[0], 1U);
         }
     } else if (len >= 2U) {
         if ((rx_data[0] >= REG_KEY_CONFIG_START) && (rx_data[0] <= REG_KEY_CONFIG_END)) {
@@ -254,6 +287,18 @@ void Slave_Complete_Callback(uint8_t *rx_data, uint16_t len)
             command_config_write(rx_data, len);
         } else if ((rx_data[0] >= REG_AXIS_CONFIG) && (rx_data[0] <= REG_I2C_ERROR_COUNT)) {
             control_config_write(rx_data, len);
+        } else if ((len == 2U) && (rx_data[0] == REG_OVERFLOW_FIFO)) {
+            if (rx_data[1] == OVERFLOW_FLUSH_COMMAND) {
+                mixo_ots_overflow_flush();
+                overflow_request_count = 0U;
+            } else {
+                uint8_t queued = mixo_ots_overflow_count();
+
+                /* A request larger than the queue is truncated. */
+                overflow_request_count = (rx_data[1] > queued) ? queued : rx_data[1];
+            }
+        } else if ((len == 2U) && (rx_data[0] == REG_RESOLUTION)) {
+            mixo_ots_request_resolution(rx_data[1]);
         } else if ((len == 2U) && (rx_data[0] == REG_LED_PWM_DUTY)) {
             user_led_set_duty(rx_data[1]);
         } else if ((len == 2U) && (rx_data[0] == REG_I2C_ADDR)) {
@@ -276,6 +321,13 @@ void Slave_Transmit_Complete_Callback(uint16_t transmitted_len)
         user_key_clear_event(key_event_read_value, key_event_read_generation);
     }
     key_event_read_pending = 0U;
+
+    if (overflow_read_groups != 0U) {
+        /* Only whole groups that were actually transmitted are removed; a
+         * partial trailing group stays queued for the next read. */
+        mixo_ots_overflow_pop((uint8_t)(transmitted_len / MIXO_OTS_OVERFLOW_ENTRY_SIZE));
+        overflow_read_groups = 0U;
+    }
 }
 
 void i2c_transaction_state_reset(void)
@@ -286,6 +338,8 @@ void i2c_transaction_state_reset(void)
     key_event_read_pending    = 0U;
     key_event_read_value      = 0U;
     key_event_read_offset     = 0U;
+    overflow_request_count    = 0U;
+    overflow_read_groups      = 0U;
     key_event_read_generation = 0U;
 }
 
