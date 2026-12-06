@@ -62,7 +62,7 @@ Each directory under `firmware/` holds one release, named `<date>-0x<version>`:
 
 | Directory | Release version | Images |
 | --- | --- | --- |
-| `firmware/2026-12-04-0x02/` | `0x02` | `U243-Unit-TrackBall-STM32G030F6P6-TAO-0x02-20261204_0x8000000.bin` / `.hex`, `bootloader.h`, `app_without_flash.h`, `app_with_flash.h` |
+| `firmware/2026-12-04-0x02/` | `0x02` | `U243-Unit-TrackBall-STM32G030F6P6-JYY-0x02-20261204_0x8000000.bin` / `.hex`, `bootloader.h`, `app_without_flash.h`, `app_with_flash.h` |
 | `firmware/2026-11-11-0x01/` | `0x01` | `U243-Unit-TrackBall-STM32G030F6P6-TAO-0x01-20261111_0x8000000.bin` / `.hex`, `bootloader.h`, `app_without_flash.h`, `app_with_flash.h` |
 
 The `.bin` / `.hex` files are the combined bootloader and application image starting at `0x08000000`; the three C headers are the same images compiled in, used by factory and upgrade tooling.
