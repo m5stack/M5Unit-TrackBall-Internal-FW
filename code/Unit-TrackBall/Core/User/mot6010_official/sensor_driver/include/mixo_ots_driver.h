@@ -25,6 +25,15 @@
 #define MIXO_OTS_WRITE_PROTECT_OFF (0xA5U)
 #define MIXO_OTS_WRITE_PROTECT_ON  (0x00U)
 
+/* Resolution steps, 6-bit (0x01 ~ 0x3F), applied to both axes. */
+#define MIXO_OTS_REG_RES_Y   (0x0DU)
+#define MIXO_OTS_REG_RES_X   (0x0EU)
+#define MIXO_OTS_RES_DEFAULT (0x20U)
+
+/* Read-only sensor diagnostics. */
+#define MIXO_OTS_REG_IQA     (0x13U)
+#define MIXO_OTS_REG_SHUTTER (0x14U)
+
 #define MIXO_OTS_CONFIG_OK            (0)
 #define MIXO_OTS_CONFIG_FAILED        (1)
 #define MIXO_OTS_CONFIG_STATE_UNKNOWN (2)
@@ -36,6 +45,9 @@ typedef struct {
 
 int mixo_ots_init(void);
 int mixo_ots_apply_axis_config(uint8_t user_config);
+int mixo_ots_set_resolution(uint8_t res);
+int mixo_ots_get_iqa(uint8_t* iqa);
+int mixo_ots_get_shutter(uint8_t* shutter);
 int mixo_ots_get_mot_status(uint8_t* mot_status);
 int mixo_ots_get_raw_data(raw_data_t* raw_data);
 int mixo_ots_forced_clear_int(void);

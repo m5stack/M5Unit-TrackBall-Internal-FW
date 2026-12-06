@@ -22,7 +22,8 @@ Unit TrackBall is a trackball input unit built around the MOT6010 optical sensor
 │   ├── Unit-TrackBall        # Application firmware
 │   └── Unit-TrackBall-IAP    # IAP bootloader
 ├── firmware
-│   └── 2026-11-11-0x01       # Released binary, hex and C header images
+│   ├── 2026-11-11-0x01       # Released binary, hex and C header images
+│   └── 2026-12-04-0x02       # Released binary, hex and C header images
 ├── protocol                  # I2C control protocol document
 ├── .clang-format
 ├── .github
@@ -57,10 +58,18 @@ Both Release presets build with `-O1 -g0`.
 
 ## Firmware Images
 
-`firmware/2026-11-11-0x01/` contains the packaged images for firmware version `0x01`:
+Each directory under `firmware/` holds one release, named `<date>-0x<version>`:
 
-- `U243-Unit-TrackBall-STM32G030F6P6-TAO-0x01-20261111_0x8000000.bin` / `.hex` — combined bootloader and application image starting at `0x08000000`
-- `bootloader.h`, `app_without_flash.h`, `app_with_flash.h` — C header images used by factory and upgrade tooling
+| Directory | Release version | Images |
+| --- | --- | --- |
+| `firmware/2026-12-04-0x02/` | `0x02` | `U243-Unit-TrackBall-STM32G030F6P6-JYY-0x02-20261204_0x8000000.bin` / `.hex`, `bootloader.h`, `app_without_flash.h`, `app_with_flash.h` |
+| `firmware/2026-11-11-0x01/` | `0x01` | `U243-Unit-TrackBall-STM32G030F6P6-TAO-0x01-20261111_0x8000000.bin` / `.hex`, `bootloader.h`, `app_without_flash.h`, `app_with_flash.h` |
+
+The `.bin` / `.hex` files are the combined bootloader and application image starting at `0x08000000`; the three C headers are the same images compiled in, used by factory and upgrade tooling.
+
+`0x02` adds the `0x52 ~ 0x57` diagnostics and resolution registers and keeps saturated motion samples that used to be dropped during fast rolls. See the protocol document for details.
+
+The `0xFE` firmware version register of this image returns `0xF2`: `0x02` is the public release number, `0xF2` is the internal firmware version the application reports.
 
 ## Formatting
 

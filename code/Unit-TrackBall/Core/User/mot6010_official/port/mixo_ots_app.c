@@ -17,6 +17,9 @@
 #define MIXO_OTS_INIT_RETRY_COUNT    (3U)
 #define MIXO_OTS_INIT_RETRY_DELAY_MS (10U)
 
+/* Default user-level axis mapping: X/Y swapped, neither axis inverted (0x04). */
+#define MIXO_OTS_DEFAULT_AXIS_CONFIG (0x04U)
+
 volatile mixo_ots_data_t mixo_ots_data;
 
 static uint32_t last_poll_ms;
@@ -31,7 +34,17 @@ static volatile uint8_t axis_config_request;
 static volatile uint8_t i2c_error_clear_pending;
 static volatile uint8_t accum_clear_pending;
 static volatile uint8_t motion_clear_pending;
+static volatile uint8_t resolution_pending;
+static volatile uint8_t resolution_request;
+static uint32_t last_env_ms;
 static uint8_t axis_config;
+
+/* Overflow FIFO: the main loop enqueues, the I2C callbacks peek and pop. */
+static volatile int16_t ovf_dx[MIXO_OTS_OVERFLOW_FIFO_LEN];
+static volatile int16_t ovf_dy[MIXO_OTS_OVERFLOW_FIFO_LEN];
+static volatile uint8_t ovf_head;
+static volatile uint8_t ovf_tail;
+static volatile uint8_t ovf_count;
 
 static int32_t mixo_ots_accumulate_saturated(int32_t accumulated, int16_t delta)
 {
@@ -99,6 +112,74 @@ static void mixo_ots_clear_motion_delta(void)
     __enable_irq();
 }
 
+static void mixo_ots_record_overflow(int16_t dx, int16_t dy)
+{
+    __disable_irq();
+    if (ovf_count == MIXO_OTS_OVERFLOW_FIFO_LEN) {
+        /* Queue full: drop the oldest entry to make room for the newest. */
+        ovf_head = (uint8_t)((ovf_head + 1U) % MIXO_OTS_OVERFLOW_FIFO_LEN);
+    } else {
+        ovf_count++;
+    }
+    ovf_dx[ovf_tail] = dx;
+    ovf_dy[ovf_tail] = dy;
+    ovf_tail         = (uint8_t)((ovf_tail + 1U) % MIXO_OTS_OVERFLOW_FIFO_LEN);
+    __enable_irq();
+}
+
+uint8_t mixo_ots_overflow_count(void)
+{
+    return ovf_count;
+}
+
+uint8_t mixo_ots_overflow_peek(uint8_t n, uint8_t *out)
+{
+    uint8_t index;
+    uint8_t slot;
+    uint16_t raw;
+
+    if (out == NULL) {
+        return 0U;
+    }
+
+    __disable_irq();
+    if (n > ovf_count) {
+        n = ovf_count;
+    }
+    for (index = 0U; index < n; index++) {
+        slot                                             = (uint8_t)((ovf_head + index) % MIXO_OTS_OVERFLOW_FIFO_LEN);
+        raw                                              = (uint16_t)ovf_dx[slot];
+        out[(index * MIXO_OTS_OVERFLOW_ENTRY_SIZE) + 0U] = (uint8_t)(raw & 0xFFU);
+        out[(index * MIXO_OTS_OVERFLOW_ENTRY_SIZE) + 1U] = (uint8_t)((raw >> 8) & 0xFFU);
+        raw                                              = (uint16_t)ovf_dy[slot];
+        out[(index * MIXO_OTS_OVERFLOW_ENTRY_SIZE) + 2U] = (uint8_t)(raw & 0xFFU);
+        out[(index * MIXO_OTS_OVERFLOW_ENTRY_SIZE) + 3U] = (uint8_t)((raw >> 8) & 0xFFU);
+    }
+    __enable_irq();
+
+    return n;
+}
+
+void mixo_ots_overflow_pop(uint8_t n)
+{
+    __disable_irq();
+    if (n > ovf_count) {
+        n = ovf_count;
+    }
+    ovf_head  = (uint8_t)((ovf_head + n) % MIXO_OTS_OVERFLOW_FIFO_LEN);
+    ovf_count = (uint8_t)(ovf_count - n);
+    __enable_irq();
+}
+
+void mixo_ots_overflow_flush(void)
+{
+    __disable_irq();
+    ovf_head  = 0U;
+    ovf_tail  = 0U;
+    ovf_count = 0U;
+    __enable_irq();
+}
+
 static void mixo_ots_power_on(void)
 {
     HAL_GPIO_WritePin(EN_1V8_GPIO_Port, EN_1V8_Pin, GPIO_PIN_SET);
@@ -127,6 +208,10 @@ static uint8_t mixo_ots_try_init(void)
     if (mixo_ots_apply_axis_config(axis_config) != 0) {
         return 0U;
     }
+    mixo_ots_data.res_x      = MIXO_OTS_RES_DEFAULT;
+    mixo_ots_data.res_y      = MIXO_OTS_RES_DEFAULT;
+    mixo_ots_data.res_status = MIXO_OTS_RES_STATUS_IDLE;
+    mixo_ots_overflow_flush();
     mixo_ots_mot_exti_init();
     /* A motion edge may occur between status clearing and EXTI enable. */
     if (mixo_hal_get_mot_level()) {
@@ -146,9 +231,12 @@ static void mixo_ots_pending_service(void)
     uint8_t error_clear_requested;
     uint8_t accum_clear_requested;
     uint8_t motion_clear_requested;
+    uint8_t resolution_requested;
+    uint8_t requested_res;
+    int resolution_result;
 
     if ((reinitialize_pending == 0U) && (axis_config_pending == 0U) && (i2c_error_clear_pending == 0U) &&
-        (accum_clear_pending == 0U) && (motion_clear_pending == 0U)) {
+        (accum_clear_pending == 0U) && (motion_clear_pending == 0U) && (resolution_pending == 0U)) {
         return;
     }
 
@@ -164,6 +252,9 @@ static void mixo_ots_pending_service(void)
     accum_clear_pending     = 0U;
     motion_clear_requested  = motion_clear_pending;
     motion_clear_pending    = 0U;
+    resolution_requested    = resolution_pending;
+    resolution_pending      = 0U;
+    requested_res           = resolution_request;
     __enable_irq();
 
     if (error_clear_requested != 0U) {
@@ -194,6 +285,35 @@ static void mixo_ots_pending_service(void)
                 sensor_init_status = MIXO_OTS_INIT_FAILED;
                 polling_active     = 0U;
                 irq_pending        = 0U;
+                mixo_ots_mot_exti_deinit();
+                mixo_ots_clear_motion_data();
+            }
+        }
+    }
+
+    if ((resolution_requested != 0U) && (reinitialize_requested == 0U)) {
+        if (sensor_initialized == 0U) {
+            /* The sensor cannot be configured yet; say so instead of leaving
+             * the previous status in place. */
+            mixo_ots_data.res_status = MIXO_OTS_RES_STATUS_NOT_READY;
+        } else if ((requested_res == mixo_ots_data.res_x) && (requested_res == mixo_ots_data.res_y)) {
+            /* Already active: nothing to write, but the request succeeded. */
+            mixo_ots_data.res_status = MIXO_OTS_RES_STATUS_OK;
+        } else {
+            resolution_result = mixo_ots_set_resolution(requested_res);
+            if (resolution_result == MIXO_OTS_CONFIG_OK) {
+                mixo_ots_data.res_x      = requested_res;
+                mixo_ots_data.res_y      = requested_res;
+                mixo_ots_data.res_status = MIXO_OTS_RES_STATUS_OK;
+                mixo_ots_clear_motion_data();
+            } else if (resolution_result == MIXO_OTS_CONFIG_FAILED) {
+                mixo_ots_data.res_status = MIXO_OTS_RES_STATUS_ROLLBACK;
+            } else {
+                mixo_ots_data.res_status = MIXO_OTS_RES_STATUS_UNKNOWN;
+                sensor_initialized       = 0U;
+                sensor_init_status       = MIXO_OTS_INIT_FAILED;
+                polling_active           = 0U;
+                irq_pending              = 0U;
                 mixo_ots_mot_exti_deinit();
                 mixo_ots_clear_motion_data();
             }
@@ -252,6 +372,12 @@ void mixo_ots_app_init(void)
     mixo_ots_data.dy_accum_generation = 0U;
     mixo_ots_data.dx_accum            = 0;
     mixo_ots_data.dy_accum            = 0;
+    mixo_ots_overflow_flush();
+    mixo_ots_data.res_x      = MIXO_OTS_RES_DEFAULT;
+    mixo_ots_data.res_y      = MIXO_OTS_RES_DEFAULT;
+    mixo_ots_data.res_status = MIXO_OTS_RES_STATUS_IDLE;
+    mixo_ots_data.iqa        = 0U;
+    mixo_ots_data.shutter    = 0U;
     mixo_ots_update_data(0, 0, 0U);
 
     sensor_initialized      = 0U;
@@ -261,7 +387,10 @@ void mixo_ots_app_init(void)
     i2c_error_clear_pending = 0U;
     accum_clear_pending     = 0U;
     motion_clear_pending    = 0U;
-    axis_config             = 0U;
+    resolution_pending      = 0U;
+    resolution_request      = MIXO_OTS_RES_DEFAULT;
+    last_env_ms             = 0U;
+    axis_config             = MIXO_OTS_DEFAULT_AXIS_CONFIG;
     for (retry = 0U; retry < MIXO_OTS_INIT_RETRY_COUNT; retry++) {
         sensor_initialized = mixo_ots_try_init();
         if (sensor_initialized != 0U) {
@@ -321,6 +450,18 @@ void mixo_ots_request_clear_motion(void)
     motion_clear_pending = 1U;
 }
 
+void mixo_ots_request_resolution(uint8_t res)
+{
+    /* RES_X/RES_Y are 6-bit fields; report the rejection instead of staying
+     * silent, so the host can tell an out-of-range write from a stale status. */
+    if ((res == 0U) || (res > 0x3FU)) {
+        mixo_ots_data.res_status = MIXO_OTS_RES_STATUS_OVER_RANGE;
+        return;
+    }
+    resolution_request = res;
+    resolution_pending = 1U;
+}
+
 void mixo_ots_app_poll(void)
 {
     uint32_t now        = mixo_hal_get_tick_ms();
@@ -332,6 +473,17 @@ void mixo_ots_app_poll(void)
 
     if (sensor_initialized == 0U) {
         return;
+    }
+
+    if ((now - last_env_ms) >= 100U) {
+        uint8_t iqa     = 0U;
+        uint8_t shutter = 0U;
+
+        last_env_ms = now;
+        if ((mixo_ots_get_iqa(&iqa) == 0) && (mixo_ots_get_shutter(&shutter) == 0)) {
+            mixo_ots_data.iqa     = iqa;
+            mixo_ots_data.shutter = shutter;
+        }
     }
 
     if (irq_pending != 0U) {
@@ -356,7 +508,12 @@ void mixo_ots_app_poll(void)
     if ((mot_status & MIXO_OTS_MOTION_FLAG) == MIXO_OTS_MOTION_FLAG) {
         idle_poll_count = 0U;
         ret             = mixo_ots_get_raw_data(&raw_data);
-        if ((ret == 0) && ((mot_status & MIXO_OTS_OVERFLOW_MASK) == 0U)) {
+        if (ret == 0) {
+            if ((mot_status & MIXO_OTS_OVERFLOW_MASK) != 0U) {
+                mixo_ots_record_overflow(raw_data.dx, raw_data.dy);
+            }
+            /* Keep the sample even when an axis overflowed: the sensor already
+             * clamps that axis to the 12-bit range, the other axis is exact. */
             mixo_ots_update_data(raw_data.dx, raw_data.dy, 1U);
         }
     } else {

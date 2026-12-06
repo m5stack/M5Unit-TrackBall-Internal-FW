@@ -58,6 +58,22 @@ extern "C" {
 // Internal sensor I2C error count (0x51).
 #define REG_I2C_ERROR_COUNT (0x51U)
 
+// Overflow FIFO: 0x52 reports the queued count, 0x53 requests and returns
+// entries (write the group count, then read 4 byte per group).
+#define REG_OVERFLOW_COUNT     (0x52U)
+#define REG_OVERFLOW_FIFO      (0x53U)
+#define OVERFLOW_FLUSH_COMMAND (0x00U)
+
+// Sensor diagnostics and resolution (0x54-0x56).
+#define REG_SENSOR_IQA        (0x54U)
+#define REG_SENSOR_SHUTTER    (0x55U)
+#define REG_RESOLUTION        (0x56U)
+#define REG_SENSOR_DIAG_START REG_SENSOR_IQA
+#define REG_SENSOR_DIAG_END   REG_RESOLUTION
+
+// Resolution apply status (0x57).
+#define REG_RES_STATUS (0x57U)
+
 // LED PWM duty cycle (0x20).
 #define REG_LED_PWM_DUTY (0x20U)
 
@@ -93,7 +109,7 @@ extern "C" {
 #define REG_I2C_ADDR          (0xFFU)
 #define REG_DEVICE_INFO_START REG_SW_VER
 #define REG_DEVICE_INFO_END   REG_I2C_ADDR
-#define USER_I2C_SW_VERSION   (0x01U)
+#define USER_I2C_SW_VERSION   (0xF2U)
 
 #ifdef __cplusplus
 }
