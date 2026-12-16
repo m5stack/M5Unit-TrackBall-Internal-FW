@@ -1,4 +1,4 @@
-# Unit TrackBall I²C Control Protocol (Firmware `0xF2`)
+# Unit TrackBall I²C Control Protocol (Firmware `0x02`)
 
 ## 1. Basic Information
 
@@ -11,7 +11,7 @@
 | Register address width | `8 bit` |
 | Register data width | `8 bit`; multi-byte data is made up of consecutive registers |
 | Multi-byte endianness | Little-endian (low byte at the lower address) |
-| Firmware version | `0xF2` |
+| Firmware version | `0x02` |
 | Invalid read return value | `0xFF` |
 
 ### 1.1 Bus Mode and Rate
@@ -90,7 +90,7 @@ This section lists every accessible address of the current firmware.
 | `0x57` | `Resolution Status` | `1` | `R` | `0x00` | No | Result of the most recent resolution write | `4.18` |
 | `0xE0 ~ 0xEB` | `MCU UID` | `12` | `R` | Fixed by chip | Yes (fixed in chip) | 96-bit MCU unique ID | `4.7` |
 | `0xFD` | `IAP Upgrade` | `1` | `W` | N/A | No | Trigger a system reset to enter the companion IAP flow | `4.8` |
-| `0xFE` | `Firmware Version` | `1` | `R` | `0xF2` | Yes (fixed in firmware) | Firmware version number | `4.9` |
+| `0xFE` | `Firmware Version` | `1` | `R` | `0x02` | Yes (fixed in firmware) | Firmware version number | `4.9` |
 | `0xFF` | `I2C Address` | `1` | `R/W` | `0x3F` | Yes | I²C address of the current application firmware | `4.10` |
 
 ---
@@ -288,7 +288,7 @@ The 12 bytes are arranged in the order of the STM32 UID's three 32-bit registers
 
 | Address/Offset | Value/Range | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `0xFE` | `0x00 ~ 0xFF` | `0xF2` | The current version returns `0xF2`; interpreted as the raw hexadecimal version value |
+| `0xFE` | `0x00 ~ 0xFF` | `0x02` | The current version returns `0x02`; interpreted as the raw hexadecimal version value |
 
 ### 4.10 I2C Address
 
@@ -463,7 +463,7 @@ Write sequence: unlock write protection with `0x09 = 0xA5` → write `0x0E` (X) 
 
 | Version | Date | Description |
 | :--- | :--- | :--- |
-| `0xF2` | `2026-12-04` | Added `0x52 ~ 0x57`: depth-16 overflow queue, IQA/Shutter diagnostics, resolution read/write and write result; axis configuration default changed to `0x04` (XY swap); overflow samples are now kept with 12-bit saturated values and queued |
+| `0x02` | `2026-12-16` | Added `0x52 ~ 0x57`: depth-16 overflow queue, IQA/Shutter diagnostics, resolution read/write and write result; axis configuration default changed to `0x04` (XY swap); overflow samples are now kept with 12-bit saturated values and queued; fixed the `0xFE` firmware version register to return `0x02` |
 | `0x01` | `2026-11-11` | Release version |
 
 ---
