@@ -109,7 +109,7 @@ extern "C" {
 #define REG_I2C_ADDR          (0xFFU)
 #define REG_DEVICE_INFO_START REG_SW_VER
 #define REG_DEVICE_INFO_END   REG_I2C_ADDR
-#define USER_I2C_SW_VERSION   (0xF2U)
+#define USER_I2C_SW_VERSION   (0x02U)
 
 #ifdef __cplusplus
 }

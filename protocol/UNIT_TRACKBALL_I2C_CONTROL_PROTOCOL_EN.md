@@ -1,4 +1,4 @@
-# Unit TrackBall I²C Control Protocol (Firmware `0xF2`)
+# Unit TrackBall I²C Control Protocol (Firmware `0x02`)
 
 ## 1. Basic Information
 
@@ -11,7 +11,7 @@
 | Register address width | `8 bit` |
 | Register data width | `8 bit`; multi-byte data is made up of consecutive registers |
 | Multi-byte endianness | Little-endian (low byte at the lower address) |
-| Firmware version | `0xF2` |
+| Firmware version | `0x02` |
 | Invalid read return value | `0xFF` |
 
 ### 1.1 Bus Mode and Rate
